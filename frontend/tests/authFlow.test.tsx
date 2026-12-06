@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AppRoutes } from '../src/App'
+import App, { AppRoutes } from '../src/App'
 import { clearSession, setProfile } from '../src/api/authState'
 import { readTokens, writeTokens } from '../src/api/authStorage'
 import { ApiError, apiRequest } from '../src/api/client'
@@ -91,6 +91,27 @@ it('shows a Sign in link on an unknown signed-out URL', async () => {
   expect(container.querySelector('main a')?.getAttribute('href')).toBe('/signin')
 })
 
+it('announces a slow session check after eight seconds and clears the notice when it finishes', async () => {
+  vi.useFakeTimers()
+  window.history.replaceState(null, '', '/profile')
+  writeTokens(tokens)
+  let complete: (result: Response) => void = () => {}
+  fetchMock.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+  const notice = () => container.querySelector('.record-info[role="status"]')?.textContent
+  try {
+    await act(async () => root.render(<App />))
+    await act(async () => vi.advanceTimersByTimeAsync(7_999))
+    expect(notice()).toBeUndefined()
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(notice()).toBe('Waking up the server. This can take up to a minute.')
+    await act(async () => complete(response(profile)))
+    expect(notice()).toBeUndefined()
+  } finally {
+    window.history.replaceState(null, '', '/')
+    vi.useRealTimers()
+  }
+})
+
 it.each([['traveler', '/home'], ['staff', '/staff/dashboard'], ['head', '/head']])(
   'links unknown URLs back to the %s landing page', async (role, path) => {
     writeTokens(tokens)
@@ -129,7 +150,8 @@ describe('connected account flows', () => {
   })
 
   it.each(['/signup', '/signin'])('ignores repeated submits in the same render on %s', async path => {
-    fetchMock.mockReturnValueOnce(new Promise(() => {}))
+    let complete: (result: Response) => void = () => {}
+    fetchMock.mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
     await render(path)
     if (path === '/signup') validSignup()
     else {
@@ -142,6 +164,7 @@ describe('connected account flows', () => {
     })
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
+    await act(async () => complete(response({ detail: 'Invalid request.' }, 400)))
   })
 
   it.each(['username', 'password'])('dismisses signup success when the signin %s is edited', async name => {

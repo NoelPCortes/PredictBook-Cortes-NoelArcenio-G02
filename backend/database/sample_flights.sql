@@ -1,6 +1,13 @@
--- Invented sample data, not real schedules. Requires the seed username in
--- predictbook.seed_staff_username and the project's zone as the session TimeZone.
+-- Invented sample data. Run with psql and use the project's zone as the session
+-- TimeZone. Pass -v creator=... to override the seed_staff default.
+\set ON_ERROR_STOP on
 BEGIN;
+\if :{?creator}
+SELECT set_config('predictbook.seed_staff_username', :'creator', true);
+\else
+SELECT set_config('predictbook.seed_staff_username',
+    COALESCE(NULLIF(current_setting('predictbook.seed_staff_username', true), ''), 'seed_staff'), true);
+\endif
 SELECT setseed(0.42);
 
 DO $$
@@ -10,7 +17,7 @@ BEGIN
         WHERE username = current_setting('predictbook.seed_staff_username', true)
           AND role IN ('staff', 'head')
     ) THEN
-        RAISE EXCEPTION 'Seed Staff user is missing. Run python manage.py seed_staff first; supply SEED_STAFF_USERNAME as predictbook.seed_staff_username.';
+        RAISE EXCEPTION 'Sample flight creator must be an existing Staff or Head user. Set it with psql -v creator=... (default: seed_staff).';
     END IF;
 END $$;
 

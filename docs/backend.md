@@ -2,11 +2,17 @@
 
 ## Current implementation
 
-The Django project lives in `backend/config/`. Settings load the local environment
-through python-dotenv and use PostgreSQL. Credentials remain local. Accounts,
+The Django project lives in `backend/config/`. Settings use PostgreSQL and load
+local configuration through python-dotenv. Process environment variables take
+precedence. Accounts,
 flights, traffic, Django admin, DRF, and SimpleJWT token blacklisting are configured.
 Django's `TIME_ZONE` remains `UTC` and `USE_TZ=True`. `SECRET_KEY` is required,
-`DEBUG` defaults to false, and `ALLOWED_HOSTS` comes from the local environment.
+`DEBUG` defaults to false. Django reads `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`,
+and `CORS_ALLOWED_ORIGINS` as comma-separated values. With debug off, Django
+trusts Render's forwarded HTTPS scheme, redirects HTTP to HTTPS, uses secure
+admin cookies, and sets HSTS to 3,600 seconds. WhiteNoise serves assets collected
+into `backend/staticfiles/`, including the admin stylesheet. For the Render
+commands and environment variables, see the [deployment guide](../README.md#deployment).
 
 Accounts retain their existing sign-up, username/email sign-in, rotating JWT
 refresh, logout, self-profile, password, and Head management behavior. See
@@ -200,9 +206,11 @@ profile and Head promotion/removal behavior remains unchanged.
 
 ## Sample SQL and efficient recalculation
 
-backend/database/sample_flights.sql runs in one transaction with setseed(0.42).
-It requires predictbook.seed_staff_username as a session setting (Staff or Head),
-and uses the session TimeZone, set to Django's actual UTC zone by the runner.
+`backend/database/sample_flights.sql` runs in one transaction with `setseed(0.42)`.
+Pass `-v creator=<username>` to psql to select an existing Staff or Head.
+The default is `seed_staff` when a creator is omitted and the session has no
+legacy creator setting. The script uses the session time zone, set to Django's
+UTC zone by the documented runner.
 It inserts ten airports/five airlines without changing conflicts, replaces only
 the configured seed user's flights with 7,300 invented 2026 departures (20/day),
 and replaces historical records with 3,650 invented 2025 airport/dates. It never
@@ -210,6 +218,11 @@ changes another user's flights or any manual forecast. See README for the psql
 runner using runtime settings without printing credentials. SQL does not invoke
 Python services: run recalculate_forecasts afterward. The older ten-flight
 seed_sample_data command is unchanged.
+
+`python manage.py seed_demo_accounts` creates or updates the three configured
+demo users in one transaction. It also runs with `DEBUG=False`. Django validates
+and hashes each password. The demo Head has no promoter. The command rejects
+an attempt to use a Head account as either of the lower roles.
 
 Recalculation reads flight aggregates and history in bulk, locks airports and
 forecast rows, bulk-creates/updates calculated rows and deletes stale calculated

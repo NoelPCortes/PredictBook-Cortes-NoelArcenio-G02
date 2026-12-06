@@ -49,12 +49,12 @@ class ApiAccessTests(SimpleTestCase):
                 if url in PUBLIC_API_ROUTES:
                     self.assertEqual(tuple(permissions), (AllowAny,))
                     public_routes.add(url)
-                    self.assertEqual(client.post(url, {}, format="json").status_code, 400)
+                    self.assertEqual(client.post(url, {}, format="json", secure=True).status_code, 400)
                 else:
                     self.assertIn(IsAuthenticated, permissions)
                     self.assertNotIn(AllowAny, permissions)
                     for method in ("GET", "HEAD", "OPTIONS", "POST", "PATCH", "DELETE"):
-                        response = client.generic(method, url)
+                        response = client.generic(method, url, secure=True)
                         self.assertEqual(response.status_code, 401, method)
         self.assertEqual(public_routes, PUBLIC_API_ROUTES)
 
@@ -62,7 +62,7 @@ class ApiAccessTests(SimpleTestCase):
         self.assertEqual(tuple(api_settings.DEFAULT_AUTHENTICATION_CLASSES), (JWTAuthentication,))
         self.assertIn("django.middleware.csrf.CsrfViewMiddleware", settings.MIDDLEWARE)
         with self.assertLogs("django.security.csrf", level="WARNING"):
-            response = Client(enforce_csrf_checks=True).post("/admin/login/", {})
+            response = Client(enforce_csrf_checks=True).post("/admin/login/", {}, secure=True)
         self.assertEqual(response.status_code, 403)
 
     def test_environment_settings_default_debug_off_and_require_secret_key(self):
@@ -70,14 +70,35 @@ class ApiAccessTests(SimpleTestCase):
             "SECRET_KEY": "environment-test-placeholder", "DB_NAME": "database-placeholder",
             "DB_USER": "user-placeholder", "DB_PASSWORD": "password-placeholder",
             "ALLOWED_HOSTS": "localhost, example.test, ",
+            "CSRF_TRUSTED_ORIGINS": " https://api.example.test, , https://admin.example.test ",
+            "CORS_ALLOWED_ORIGINS": " https://app.example.test, , https://preview.example.test ",
         }
         with patch.dict(os.environ, values, clear=True), patch("dotenv.load_dotenv"):
             loaded = runpy.run_path(project_settings.__file__)
             self.assertFalse(loaded["DEBUG"])
             self.assertEqual(loaded["SECRET_KEY"], values["SECRET_KEY"])
             self.assertEqual(loaded["ALLOWED_HOSTS"], ["localhost", "example.test"])
+            self.assertEqual(
+                loaded["CSRF_TRUSTED_ORIGINS"],
+                ["https://api.example.test", "https://admin.example.test"],
+            )
+            self.assertEqual(
+                loaded["CORS_ALLOWED_ORIGINS"],
+                ["https://app.example.test", "https://preview.example.test"],
+            )
+            self.assertFalse(loaded["CORS_ALLOW_ALL_ORIGINS"])
+            self.assertEqual(loaded["SECURE_PROXY_SSL_HEADER"], ("HTTP_X_FORWARDED_PROTO", "https"))
+            self.assertTrue(loaded["SECURE_SSL_REDIRECT"])
+            self.assertTrue(loaded["SESSION_COOKIE_SECURE"])
+            self.assertTrue(loaded["CSRF_COOKIE_SECURE"])
+            self.assertEqual(loaded["SECURE_HSTS_SECONDS"], 3600)
+            self.assertEqual(loaded["DATABASES"]["default"]["OPTIONS"]["sslmode"], "prefer")
+            os.environ["DB_SSLMODE"] = "require"
             os.environ["DEBUG"] = "True"
-            self.assertTrue(runpy.run_path(project_settings.__file__)["DEBUG"])
+            local_settings = runpy.run_path(project_settings.__file__)
+            self.assertTrue(local_settings["DEBUG"])
+            self.assertFalse(local_settings.get("SECURE_SSL_REDIRECT", False))
+            self.assertEqual(local_settings["DATABASES"]["default"]["OPTIONS"]["sslmode"], "require")
             del os.environ["SECRET_KEY"]
             with self.assertRaisesRegex(KeyError, "SECRET_KEY"):
                 runpy.run_path(project_settings.__file__)
