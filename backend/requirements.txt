@@ -6,3 +6,4 @@ python-dotenv
 pytest-django
 ruff
 djangorestframework-simplejwt==5.5.1
+whitenoise==6.12.0
