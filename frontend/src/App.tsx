@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import LandingPage from './pages/LandingPage'
 import SignInPage from './features/signin/SignInPage'
 import SignUpPage from './features/signup/SignUpPage'
@@ -8,6 +8,7 @@ import HomePage from './features/homepage/HomePage'
 import { loadProfile } from './features/homepage/api'
 import { clearSession, setProfile, useAuth } from './api/authState'
 import { readTokens } from './api/authStorage'
+import { hasSlowRequests, subscribeToSlowRequests } from './api/client'
 import RoleRoute from './components/RoleRoute'
 import { ROLE_LANDING_PATHS } from './types/auth'
 import StaffDashboard from './features/staff-dashboard/StaffDashboard'
@@ -20,6 +21,7 @@ import ForecastFormPage from './features/calendar/ForecastFormPage'
 import TrafficCalendarPage from './features/calendar/TrafficCalendarPage'
 import ErrorBoundary from './components/ErrorBoundary'
 import NotFoundPage from './components/NotFoundPage'
+import RecordAlert from './components/RecordAlert'
 
 function SessionBootstrap({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
@@ -51,8 +53,15 @@ export function SessionRoute({ children, isProtected = false }: { children: Reac
   return children
 }
 
+function ServerWakeNotice() {
+  const { pathname } = useLocation()
+  const isWaiting = useSyncExternalStore(subscribeToSlowRequests, () => hasSlowRequests(pathname))
+  if (!isWaiting) return null
+  return <RecordAlert kind="info">Waking up the server. This can take up to a minute.</RecordAlert>
+}
+
 export function AppRoutes() {
-  return <SessionBootstrap><Routes>
+  return <><ServerWakeNotice /><SessionBootstrap><Routes>
     <Route path="/" element={<LandingPage />} />
     <Route path="/signin" element={<SessionRoute><SignInPage /></SessionRoute>} />
     <Route path="/signup" element={<SessionRoute><SignUpPage /></SessionRoute>} />
@@ -68,7 +77,7 @@ export function AppRoutes() {
     <Route path="/head" element={<RoleRoute allowedRoles={['head']}><HeadPage /></RoleRoute>} />
     <Route path="/profile" element={<SessionRoute isProtected><ProfilePage /></SessionRoute>} />
     <Route path="*" element={<NotFoundPage />} />
-  </Routes></SessionBootstrap>
+  </Routes></SessionBootstrap></>
 }
 
 export default function App() {

@@ -11,6 +11,39 @@ export class ApiError extends Error {
 }
 
 let refreshRequest: Promise<void> | null = null
+const REQUEST_TIMEOUT = 90_000
+const SLOW_REQUEST_DELAY = 8_000
+const slowRequests = new Map<string, number>()
+const slowRequestListeners = new Set<() => void>()
+
+export function subscribeToSlowRequests(listener: () => void) {
+  slowRequestListeners.add(listener)
+  return () => { slowRequestListeners.delete(listener) }
+}
+
+export function hasSlowRequests(pathname: string) {
+  return slowRequests.has(pathname)
+}
+
+function trackSlowRequest<T>(request: Promise<T>): Promise<T> {
+  const pathname = window.location.pathname
+  let isSlow = false
+  const timer = setTimeout(() => {
+    isSlow = true
+    slowRequests.set(pathname, (slowRequests.get(pathname) ?? 0) + 1)
+    slowRequestListeners.forEach(listener => listener())
+  }, SLOW_REQUEST_DELAY)
+  const finish = () => {
+    clearTimeout(timer)
+    if (!isSlow) return
+    const remaining = (slowRequests.get(pathname) ?? 0) - 1
+    if (remaining > 0) slowRequests.set(pathname, remaining)
+    else slowRequests.delete(pathname)
+    slowRequestListeners.forEach(listener => listener())
+  }
+  void request.then(finish, finish)
+  return request
+}
 
 function url(path: string) {
   const baseUrl = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '')
@@ -23,15 +56,34 @@ function expireSession() {
   window.dispatchEvent(new Event('auth:expired'))
 }
 
+async function fetchJson(path: string, options: RequestInit) {
+  const timeout = new AbortController()
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeout.signal])
+    : timeout.signal
+  const timer = setTimeout(() => {
+    timeout.abort(new DOMException('The API request timed out.', 'TimeoutError'))
+  }, REQUEST_TIMEOUT)
+  try {
+    const response = await fetch(url(path), { ...options, signal })
+    const body: unknown = await response.json().catch(() => {
+      signal.throwIfAborted()
+      return {}
+    })
+    return { response, body }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function refreshTokens() {
   const previous = readTokens()
   if (!previous) throw new Error('No refresh token.')
-  const response = await fetch(url('/api/accounts/token/refresh/'), {
+  const { response, body: tokens } = await fetchJson('/api/accounts/token/refresh/', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ refresh: previous.refresh }),
   })
   if (!response.ok) throw new Error('Refresh failed.')
-  const tokens: unknown = await response.json()
   if (!tokens || typeof tokens !== 'object' || !('access' in tokens) || !('refresh' in tokens)
     || typeof tokens.access !== 'string' || typeof tokens.refresh !== 'string') {
     throw new Error('Invalid refresh response.')
@@ -48,24 +100,24 @@ async function requestOnce<T>(path: string, requestOptions: RequestInit | (() =>
     if (options.body) headers.set('Content-Type', 'application/json')
     const access = readTokens()?.access
     if (access && !isPublic) headers.set('Authorization', `Bearer ${access}`)
-    return fetch(url(path), { ...options, headers })
+    return fetchJson(path, { ...options, headers })
   }
   const originalAccess = readTokens()?.access
-  let response = await send()
-  if (response.status === 401 && !isPublic) {
+  let result = await send()
+  if (result.response.status === 401 && !isPublic) {
     try {
       if (readTokens()?.access === originalAccess) {
         refreshRequest ??= refreshTokens().finally(() => { refreshRequest = null })
         await refreshRequest
       }
-      response = await send()
-      if (response.status === 401) expireSession()
+      result = await send()
+      if (result.response.status === 401) expireSession()
     } catch {
       expireSession()
       throw new ApiError(401, { detail: 'Please sign in again.' })
     }
   }
-  const body: unknown = await response.json().catch(() => ({}))
+  const { response, body } = result
   if (!response.ok) {
     throw new ApiError(response.status, body && typeof body === 'object' ? body as Record<string, unknown> : {})
   }
@@ -81,11 +133,13 @@ export function fieldMessage(value: unknown): string | undefined {
 
 const pendingReads = new Map<string, Promise<unknown>>()
 export function apiRequest<T>(path: string, options: RequestInit | (() => RequestInit) = {}, isPublic = false): Promise<T> {
-  if (typeof options === 'function' || (options.method && options.method !== 'GET') || options.signal || options.headers) return requestOnce<T>(path, options, isPublic)
+  if (typeof options === 'function' || (options.method && options.method !== 'GET') || options.signal || options.headers) {
+    return trackSlowRequest(requestOnce<T>(path, options, isPublic))
+  }
   const key = `${isPublic}/${readTokens()?.access ?? ''}/${path}`
   const existing = pendingReads.get(key)
-  if (existing) return existing as Promise<T>
+  if (existing) return trackSlowRequest(existing as Promise<T>)
   const request = requestOnce<T>(path, options, isPublic).finally(() => { pendingReads.delete(key) })
   pendingReads.set(key, request)
-  return request
+  return trackSlowRequest(request)
 }
