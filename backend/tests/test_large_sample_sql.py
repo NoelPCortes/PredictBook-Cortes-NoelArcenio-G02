@@ -1,3 +1,6 @@
+import os
+import shutil
+import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,14 +13,30 @@ from accounts.models import User
 from flights.models import Airline, Airport, Flight
 from traffic.models import CrowdForecast, HistoricalRecord
 
-pytestmark = pytest.mark.django_db(transaction=True)
+PSQL = shutil.which("psql")
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.skipif(PSQL is None, reason="psql is required for sample SQL integration tests"),
+]
 SCRIPT = Path(__file__).resolve().parents[1] / "database" / "sample_flights.sql"
 
 
-def execute_sample(username):
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT set_config('predictbook.seed_staff_username', %s, false)", [username])
-        cursor.execute(SCRIPT.read_text())
+def execute_sample(username=None):
+    database = connection.settings_dict
+    child_env = dict(
+        os.environ,
+        PGHOST=database["HOST"],
+        PGPORT=str(database["PORT"]),
+        PGDATABASE=database["NAME"],
+        PGUSER=database["USER"],
+        PGPASSWORD=database["PASSWORD"],
+        PGSSLMODE=database["OPTIONS"]["sslmode"],
+    )
+    command = [PSQL, "-X", "-q", "-w", "-c", "SET TIME ZONE 'UTC'"]
+    if username is not None:
+        command.extend(["-v", f"creator={username}"])
+    command.extend(["-f", str(SCRIPT)])
+    return subprocess.run(command, check=False, env=child_env, capture_output=True, text=True, timeout=30)
 
 
 def test_sql_is_repeatable_and_preserves_other_flights_and_manual_forecasts():
@@ -33,7 +52,8 @@ def test_sql_is_repeatable_and_preserves_other_flights_and_manual_forecasts():
     manual = CrowdForecast.objects.create(created_by=other, airport=origin, date=departure.date(),
         crowd_level="high", calculated_at=departure, data_source="Staff entry")
     for _ in range(2):
-        execute_sample(seed.username)
+        result = execute_sample(seed.username)
+        assert result.returncode == 0, result.stderr
         seeded = Flight.objects.filter(created_by=seed)
         assert seeded.count() == 7300
         assert HistoricalRecord.objects.count() == 3650
@@ -47,8 +67,17 @@ def test_sql_is_repeatable_and_preserves_other_flights_and_manual_forecasts():
         assert CrowdForecast.objects.get(pk=manual.pk).data_source == "Staff entry"
 
 
-def test_sql_missing_seed_stops_before_deleting_anything():
-    with pytest.raises(Exception, match="seed_staff first"):
-        execute_sample("missing")
-    connection.rollback()
+@pytest.mark.parametrize("creator", ["missing", "traveler", "name'with'quotes"])
+def test_sql_invalid_creator_stops_before_importing_anything(creator):
+    User.objects.create(username="traveler", email="traveler@example.test", role=User.Role.TRAVELER)
+    result = execute_sample(creator)
+    assert result.returncode == 3
+    assert "Sample flight creator must be an existing Staff or Head user." in result.stderr
     assert Flight.objects.count() == HistoricalRecord.objects.count() == 0
+
+
+def test_sql_defaults_to_seed_staff():
+    seed = User.objects.create(username="seed_staff", email="seed@example.test", role=User.Role.STAFF)
+    result = execute_sample()
+    assert result.returncode == 0, result.stderr
+    assert Flight.objects.filter(created_by=seed).count() == 7300
