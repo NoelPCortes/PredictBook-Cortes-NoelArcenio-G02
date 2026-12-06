@@ -378,13 +378,153 @@ unknown, Traveler, or Head ids return 404. Assign and Remove reuse
 `POST /api/accounts/staff/assign/` and `/api/accounts/staff/revoke/`. Removing
 Staff makes the account a Traveler; pending removal deletes only its assignment.
 
+## Deployment
+
+Deployment Link: {to be filled by the owner}
+
+Render runs Django as a Python web service from `backend/` and builds React as
+a static site from `frontend/`. The browser calls the API on its own HTTPS
+origin using JWTs in the `Authorization` header. Set the frontend origin in
+the API's CORS allowlist. The API uses the IPv4-friendly Supabase PostgreSQL
+session pooler with TLS. [Supabase connection modes](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+| Render setting | Django API web service | React static site |
+|---|---|---|
+| Deploy branch | `main` | `main` |
+| Root Directory | `backend` | `frontend` |
+| Build Command | `./build.sh` | `npm ci && npm run build` |
+| Start Command | `gunicorn config.wsgi:application` | Managed by Render |
+| Publish Directory | Web service serves its own static assets with WhiteNoise | `dist` |
+| Rewrite | — | Source `/*`, destination `/index.html`, action **Rewrite** |
+
+The API build installs the pinned requirements, collects static assets, and
+runs migrations. Render supplies Gunicorn's listening port. The static site
+rewrite serves the app shell for deep links, and React's catch-all route shows
+the Page not found screen. [Render web services](https://render.com/docs/web-services),
+[Render static site rewrites](https://render.com/docs/redirects-rewrites)
+
+### API environment
+
+| Variable | Placeholder or setting | Purpose |
+|---|---|---|
+| `SECRET_KEY` | `<generated signing key>` | Required Django signing secret |
+| `DEBUG` | `False` | Use production error responses and HTTPS settings |
+| `ALLOWED_HOSTS` | `api.example.test` | Comma-separated API hosts without schemes |
+| `CSRF_TRUSTED_ORIGINS` | `https://api.example.test` | Comma-separated HTTPS origins trusted for CSRF-protected requests |
+| `CORS_ALLOWED_ORIGINS` | `https://app.example.test` | Comma-separated browser origins allowed to call the API |
+| `DB_NAME` | `<pooler database name>` | Supabase database name |
+| `DB_USER` | `<session pooler username>` | Supabase session pooler user |
+| `DB_PASSWORD` | `<database password>` | Supabase database password |
+| `DB_HOST` | `<session pooler host>` | Supabase session pooler hostname |
+| `DB_PORT` | `5432` | Use the session pooler port shown by Supabase |
+| `DB_SSLMODE` | `require` | Require TLS on the hosted connection. The local default is `prefer` |
+| `PORT` | `<provided by Render>` | Gunicorn listening port |
+| `PYTHON_DOTENV_DISABLED` | `1` | Disable dotenv for the temporary hosted maintenance shell |
+| `DEMO_TRAVELER_USERNAME` | `demo_traveler` | Traveler username for `seed_demo_accounts` |
+| `DEMO_TRAVELER_EMAIL` | `demo_traveler@example.test` | Traveler email for `seed_demo_accounts` |
+| `DEMO_TRAVELER_PASSWORD` | `change-me-traveler-password` | Replace with a validator-approved password before seeding |
+| `DEMO_STAFF_USERNAME` | `demo_staff` | Staff username for `seed_demo_accounts` and the sample import |
+| `DEMO_STAFF_EMAIL` | `demo_staff@example.test` | Staff email for `seed_demo_accounts` |
+| `DEMO_STAFF_PASSWORD` | `change-me-staff-password` | Replace with a validator-approved password before seeding |
+| `DEMO_HEAD_USERNAME` | `demo_head` | Head username for `seed_demo_accounts` |
+| `DEMO_HEAD_EMAIL` | `demo_head@example.test` | Head email for `seed_demo_accounts` |
+| `DEMO_HEAD_PASSWORD` | `change-me-head-password` | Replace with a validator-approved password before seeding |
+| `SEED_STAFF_USERNAME` | `demo_staff` | Existing Staff user used by `recalculate_forecasts`. Local seeding also uses this variable |
+| `SEED_STAFF_EMAIL` | `seed_staff@example.test` | Email used by the local `seed_staff` command |
+| `SEED_STAFF_PASSWORD` | `change-me-staff-password` | Placeholder for the local `seed_staff` command |
+| `SEED_FLIGHT_NUMBERS` | `<ten local sample flight numbers>` | Flight numbers used by the smaller local sample command |
+
+The demo and local seed variables can be supplied in the shell where the
+management commands run. Render needs the Django and database settings for the
+web service. Supply real values through the environment and keep credentials
+out of version control.
+
+### Static site environment
+
+| Variable | Placeholder | Purpose |
+|---|---|---|
+| `VITE_API_URL` | `https://api.example.test` | API origin embedded by Vite at build time. Rebuild the site after changing it |
+
+### Setup order
+
+1. Create the Supabase project. In **Connect**, select **Session pooler** and
+   obtain the connection fields. Set `DB_SSLMODE=require` for the Render API and
+   for your temporary maintenance shell.
+2. Configure the Render Python web service with the API settings above. Use its
+   HTTPS origin for `VITE_API_URL` on the static site.
+3. Configure the Render static site and add the rewrite. Set
+   `CORS_ALLOWED_ORIGINS` on the API to the resulting static site's HTTPS
+   origin. Verify the site can sign in and open a deep link after deployment.
+4. Load the hosted demo accounts and sample data from your laptop using the
+   sequence below. The sample import replaces all historical rows and the
+   selected creator's flights. Run it against the intended demo database.
+
+### Load hosted demo data from a laptop
+
+From `backend/`, activate a virtual environment installed with
+`python -m pip install -r requirements.txt` and use a Bash shell with `psql` on
+`PATH`. On Windows, Git Bash can run the block. Use the session pooler values
+when prompted. The subshell keeps the values out of your parent shell, and the
+password and key prompts hide input.
+
+```bash
+(
+    set -e
+    export PYTHON_DOTENV_DISABLED=1 DEBUG=False DB_SSLMODE=require
+
+    for name in DB_NAME DB_USER DB_HOST DB_PORT; do
+        read -r -p "$name: " "$name"
+        export "$name"
+    done
+    for name in DB_PASSWORD SECRET_KEY; do
+        read -r -s -p "$name: " "$name"
+        printf '\n'
+        export "$name"
+    done
+    for role in TRAVELER STAFF HEAD; do
+        for field in USERNAME EMAIL; do
+            name="DEMO_${role}_${field}"
+            read -r -p "$name: " "$name"
+            export "$name"
+        done
+        name="DEMO_${role}_PASSWORD"
+        read -r -s -p "$name: " "$name"
+        printf '\n'
+        export "$name"
+    done
+
+    python manage.py migrate --no-input
+    python manage.py seed_demo_accounts
+
+    export PGHOST="$DB_HOST" PGPORT="$DB_PORT" PGDATABASE="$DB_NAME" PGUSER="$DB_USER"
+    export PGPASSWORD="$DB_PASSWORD" PGSSLMODE="$DB_SSLMODE"
+    psql -X -w -v "creator=$DEMO_STAFF_USERNAME" \
+        -c "SET TIME ZONE 'UTC'" -f database/sample_flights.sql
+
+    export SEED_STAFF_USERNAME="$DEMO_STAFF_USERNAME"
+    python manage.py recalculate_forecasts
+)
+```
+
+The import also accepts a Head as creator. Recalculation still requires an
+existing Staff user in `SEED_STAFF_USERNAME` and preserves manual forecasts.
+Run recalculation each time the SQL import succeeds.
+
+### Test accounts
+
+| Role | Username | Password |
+|---|---|---|
+| Traveler | `DEMO_TRAVELER_USERNAME` | {to be filled by the owner} |
+| Staff | `DEMO_STAFF_USERNAME` | {to be filled by the owner} |
+| Head | `DEMO_HEAD_USERNAME` | {to be filled by the owner} |
+
 ## Environment Variables
 
 ### `backend/.env`
 
 ```env
 SECRET_KEY=change-me-to-a-long-random-string
-DEBUG=False
+DEBUG=True
 ALLOWED_HOSTS=localhost,127.0.0.1
 
 DB_NAME=PredictBook
@@ -392,8 +532,10 @@ DB_USER=postgres
 DB_PASSWORD=your-database-password
 DB_HOST=localhost
 DB_PORT=5432
+DB_SSLMODE=prefer
 
 CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+CSRF_TRUSTED_ORIGINS=
 
 SEED_STAFF_USERNAME=seed_staff
 SEED_STAFF_EMAIL=staff@example.com
@@ -408,7 +550,8 @@ not secrets or real timetable information. Its first five values are assigned to
 the Cebu Pacific samples and its final five to the Singapore Airlines samples.
 Keep this list in the local backend environment; never commit `.env`.
 
-The three `SEED_STAFF_*` variables are **for local testing only**. Replace
+The three `SEED_STAFF_*` variables configure the local seed command. The hosted
+forecast recalculation also uses `SEED_STAFF_USERNAME`. Replace
 `SEED_STAFF_PASSWORD` in your local `backend/.env` with your own password, then
 run `python manage.py seed_staff` from `backend/`. The command refuses to run
 unless `DEBUG=True`, refuses the placeholder password, and names missing
@@ -430,7 +573,8 @@ Commit only the `.env.example` files. Never commit `.env`. The root `.gitignore`
 
 ## Database Configuration
 
-The backend reads all database settings from `backend/.env`. Nothing is hard-coded in `settings.py`.
+The backend reads database settings from the environment. Local values can
+come from `backend/.env`, and exported variables take precedence.
 
 | Variable in `backend/.env` | Used for |
 |---|---|
@@ -439,6 +583,7 @@ The backend reads all database settings from `backend/.env`. Nothing is hard-cod
 | `DB_PASSWORD` | PostgreSQL password |
 | `DB_HOST` | Database host (`localhost`) |
 | `DB_PORT` | Database port (`5432`) |
+| `DB_SSLMODE` | PostgreSQL TLS mode. Defaults to `prefer` locally and is `require` on the hosted database |
 
 In `backend/config/settings.py`, load the file with `python-dotenv` and read the values from the environment:
 
@@ -463,6 +608,7 @@ DATABASES = {
         "PASSWORD": os.environ["DB_PASSWORD"],
         "HOST": os.environ.get("DB_HOST", "localhost"),
         "PORT": os.environ.get("DB_PORT", "5432"),
+        "OPTIONS": {"sslmode": os.environ.get("DB_SSLMODE", "prefer")},
     }
 }
 
@@ -535,22 +681,20 @@ Use this order from backend/ with the virtual environment active:
 import os
 import subprocess
 from django.conf import settings
-from psycopg import sql
 from flights.models import Flight
 from traffic.models import HistoricalRecord
 
 config = settings.DATABASES['default']
 child_env = os.environ.copy()
 child_env['PGPASSWORD'] = config['PASSWORD']
+child_env['PGSSLMODE'] = config['OPTIONS']['sslmode']
 child_env['PGOPTIONS'] = '-c TimeZone=' + settings.TIME_ZONE
-seed_setting = sql.SQL("SELECT set_config('predictbook.seed_staff_username', {}, false)").format(
-    sql.Literal(os.environ['SEED_STAFF_USERNAME'])
-).as_string()
 result = subprocess.run([
     'psql', '-X', '-q', '-h', config['HOST'], '-p', str(config['PORT']),
     '-U', config['USER'], '-d', config['NAME'], '-v', 'ON_ERROR_STOP=1',
-    '-c', seed_setting, '-f', str(settings.BASE_DIR / 'database' / 'sample_flights.sql'),
-], env=child_env, capture_output=True, text=True)
+    '-v', 'creator=' + os.environ['SEED_STAFF_USERNAME'],
+    '-f', str(settings.BASE_DIR / 'database' / 'sample_flights.sql'),
+], env=child_env, check=False, capture_output=True, text=True)
 if result.returncode:
     raise RuntimeError('Sample SQL failed; no sample transaction was committed.')
 print('Flights in 2026:', Flight.objects.filter(departure_time__year=2026).count())

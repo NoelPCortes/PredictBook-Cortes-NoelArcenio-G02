@@ -4,7 +4,7 @@
 
 [main.tsx](../frontend/src/main.tsx) imports the global stylesheet and mounts App inside React StrictMode. [App.tsx](../frontend/src/App.tsx) uses BrowserRouter and declares `/`, `/signin`, `/signup`, `/home`, `/staff/dashboard`, `/head`, and `/profile`.
 
-The routes use session and role guards. Traveler lands at `/home`, Staff at `/staff/dashboard`, and Head at `/head`. Heads can also visit the Staff dashboard. `/profile` is available to every authenticated role. Signed-out protected requests go to Sign-In; wrong-role navigation goes to the user's own landing page. Signed-in visitors to `/signin` or `/signup` go to their role landing page. `/` remains public. There is still no fallback route. Production hosting must serve the frontend entry HTML for client routes such as /home.
+The routes use session and role guards. Traveler lands at `/home`, Staff at `/staff/dashboard`, and Head at `/head`. Heads can also visit the Staff dashboard. `/profile` is available to every authenticated role. Signed-out protected requests go to Sign-In. Wrong-role navigation goes to the user's own landing page. Signed-in visitors to `/signin` or `/signup` go to their role landing page. `/` remains public. The catch-all route renders `NotFoundPage`. Vite builds with base `/`, and Render rewrites `/*` to `/index.html` so deep links reach the router.
 
 See the [page index](README.md#pages-at-a-glance) for behavior and status.
 
@@ -99,14 +99,18 @@ Landing tests render static HTML. The other suites use jsdom with React act and 
 
 ## Authentication configuration
 
-`VITE_API_URL` is read from the frontend environment, with the example value in
-`frontend/.env.example`. Feature API modules own endpoint calls; components invoke
-those functions. No Staff credentials belong in the frontend environment.
+`VITE_API_URL` supplies the API origin at build time. See `frontend/.env.example`
+for a placeholder. Changing the origin requires rebuilding the static site.
+Feature API modules own endpoint calls, and components invoke those functions.
+The frontend environment contains only public configuration.
 The shared client uses `/api/accounts/token/refresh/` only on protected 401s and
 shares a pending refresh to avoid concurrent rotation attempts. Rotated tokens
 replace the previous pair in localStorage; public Sign-In errors never refresh.
 Only safe profile fields are held in memory, and the backend enforces ownership
 and role access. Django CORS origins come from the backend environment.
+API requests allow 90 seconds per network attempt. When a request on the current
+page is still pending after eight seconds, an info alert announces that the
+server is waking up. The alert clears when those requests finish.
 
 Home, Email, and Lock icons are omitted: they would belong beside Home navigation,
 the email/identifier input, and password inputs. Existing inline SVGs elsewhere in

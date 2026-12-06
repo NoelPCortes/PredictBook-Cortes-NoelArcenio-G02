@@ -5,6 +5,10 @@ It is the single source of truth for the schema. Codex must follow it and must n
 
 Django names each table `<app>_<model>` (for example `accounts_user`). This file uses plain names.
 
+`DB_SSLMODE` supplies PostgreSQL's `sslmode` connection option. The default is
+`prefer` for local development. Set `DB_SSLMODE=require` for the hosted Supabase
+session pooler to require TLS.
+
 ---
 
 ## 1. Overview
@@ -203,6 +207,20 @@ Rules:
 - Database checks require nonnegative `total_flights`, `seats_total`, and `seats_booked`, and enforce `seats_booked <= seats_total`.
 - Totals only. No individual passenger or booking data.
 - Local invented 2025 history comes from `backend/database/sample_flights.sql` (3,650 rows, ten airports). Production source datasets remain **TBD**. The script replaces all historical rows and only seed-owned flights, preserving manual forecasts and other users' flights.
+
+From `backend/` with the temporary database settings in the
+[deployment guide](../README.md#load-hosted-demo-data-from-a-laptop), run:
+
+```bash
+psql -X -w -v "creator=$DEMO_STAFF_USERNAME" \
+    -c "SET TIME ZONE 'UTC'" -f database/sample_flights.sql
+export SEED_STAFF_USERNAME="$DEMO_STAFF_USERNAME"
+python manage.py recalculate_forecasts
+```
+
+Run recalculation only after a successful import. The SQL accepts an existing
+Staff or Head creator and defaults to `seed_staff` in a fresh psql session.
+The recalculation command requires a Staff account in `SEED_STAFF_USERNAME`.
 
 ---
 
