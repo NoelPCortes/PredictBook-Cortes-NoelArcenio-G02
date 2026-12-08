@@ -2,6 +2,10 @@
 
 IT317 Project Management, Section G7 | Cebu Institute of Technology, University (College of Computer Studies)
 
+Deployment Link: https://predictbook-cortes-noelarcenio-g02-1.onrender.com/
+
+Final documents: [Final Software Design Document (SDD)](docs/PredictBook-Cortes-NoelArcenio-G02-SDD.pdf)
+
 PredictBook is a web application that helps travelers find the best dates to fly. It combines flight search, open seat information, an airport crowd-level calendar (Low, Medium, High), and smart date suggestions. Staff get a dashboard with summary charts of upcoming busy travel days.
 
 For the problem, users, features, scope, and success criteria, see [PRODUCT.md](PRODUCT.md).
@@ -380,8 +384,6 @@ Staff makes the account a Traveler; pending removal deletes only its assignment.
 
 ## Deployment
 
-Deployment Link: {to be filled by the owner}
-
 Render runs Django as a Python web service from `backend/` and builds React as
 a static site from `frontend/`. The browser calls the API on its own HTTPS
 origin using JWTs in the `Authorization` header. Set the frontend origin in
@@ -405,45 +407,29 @@ the Page not found screen. [Render web services](https://render.com/docs/web-ser
 
 ### API environment
 
-| Variable | Placeholder or setting | Purpose |
-|---|---|---|
-| `SECRET_KEY` | `<generated signing key>` | Required Django signing secret |
-| `DEBUG` | `False` | Use production error responses and HTTPS settings |
-| `ALLOWED_HOSTS` | `api.example.test` | Comma-separated API hosts without schemes |
-| `CSRF_TRUSTED_ORIGINS` | `https://api.example.test` | Comma-separated HTTPS origins trusted for CSRF-protected requests |
-| `CORS_ALLOWED_ORIGINS` | `https://app.example.test` | Comma-separated browser origins allowed to call the API |
-| `DB_NAME` | `<pooler database name>` | Supabase database name |
-| `DB_USER` | `<session pooler username>` | Supabase session pooler user |
-| `DB_PASSWORD` | `<database password>` | Supabase database password |
-| `DB_HOST` | `<session pooler host>` | Supabase session pooler hostname |
-| `DB_PORT` | `5432` | Use the session pooler port shown by Supabase |
-| `DB_SSLMODE` | `require` | Require TLS on the hosted connection. The local default is `prefer` |
-| `PORT` | `<provided by Render>` | Gunicorn listening port |
-| `PYTHON_DOTENV_DISABLED` | `1` | Disable dotenv for the temporary hosted maintenance shell |
-| `DEMO_TRAVELER_USERNAME` | `demo_traveler` | Traveler username for `seed_demo_accounts` |
-| `DEMO_TRAVELER_EMAIL` | `demo_traveler@example.test` | Traveler email for `seed_demo_accounts` |
-| `DEMO_TRAVELER_PASSWORD` | `change-me-traveler-password` | Replace with a validator-approved password before seeding |
-| `DEMO_STAFF_USERNAME` | `demo_staff` | Staff username for `seed_demo_accounts` and the sample import |
-| `DEMO_STAFF_EMAIL` | `demo_staff@example.test` | Staff email for `seed_demo_accounts` |
-| `DEMO_STAFF_PASSWORD` | `change-me-staff-password` | Replace with a validator-approved password before seeding |
-| `DEMO_HEAD_USERNAME` | `demo_head` | Head username for `seed_demo_accounts` |
-| `DEMO_HEAD_EMAIL` | `demo_head@example.test` | Head email for `seed_demo_accounts` |
-| `DEMO_HEAD_PASSWORD` | `change-me-head-password` | Replace with a validator-approved password before seeding |
-| `SEED_STAFF_USERNAME` | `demo_staff` | Existing Staff user used by `recalculate_forecasts`. Local seeding also uses this variable |
-| `SEED_STAFF_EMAIL` | `seed_staff@example.test` | Email used by the local `seed_staff` command |
-| `SEED_STAFF_PASSWORD` | `change-me-staff-password` | Placeholder for the local `seed_staff` command |
-| `SEED_FLIGHT_NUMBERS` | `<ten local sample flight numbers>` | Flight numbers used by the smaller local sample command |
+| Variable | Purpose |
+|---|---|
+| `SECRET_KEY` | Django signing secret |
+| `DEBUG` | Controls Django debug mode. Disable it for production |
+| `ALLOWED_HOSTS` | Comma-separated API hostnames without schemes |
+| `CSRF_TRUSTED_ORIGINS` | Comma-separated HTTPS origins trusted for CSRF-protected requests |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API |
+| `DB_NAME` | Supabase database name |
+| `DB_USER` | Supabase session pooler user |
+| `DB_PASSWORD` | Supabase database password |
+| `DB_HOST` | Supabase session pooler hostname |
+| `DB_PORT` | Supabase session pooler port |
+| `DB_SSLMODE` | PostgreSQL TLS mode |
+| `PORT` | Gunicorn listening port provided by Render |
 
-The demo and local seed variables can be supplied in the shell where the
-management commands run. Render needs the Django and database settings for the
-web service. Supply real values through the environment and keep credentials
-out of version control.
+Supply production values through the Render environment. The hosted demo and
+sample data commands below use separate variables in the maintenance shell.
 
 ### Static site environment
 
-| Variable | Placeholder | Purpose |
-|---|---|---|
-| `VITE_API_URL` | `https://api.example.test` | API origin embedded by Vite at build time. Rebuild the site after changing it |
+| Variable | Purpose |
+|---|---|
+| `VITE_API_URL` | API origin embedded by Vite at build time. Rebuild the site after changing it |
 
 ### Setup order
 
@@ -452,12 +438,16 @@ out of version control.
    for your temporary maintenance shell.
 2. Configure the Render Python web service with the API settings above. Use its
    HTTPS origin for `VITE_API_URL` on the static site.
-3. Configure the Render static site and add the rewrite. Set
-   `CORS_ALLOWED_ORIGINS` on the API to the resulting static site's HTTPS
-   origin. Verify the site can sign in and open a deep link after deployment.
+3. Configure the Render static site and add the rewrite. Once its address is
+   assigned, add its HTTPS origin to the API's `CORS_ALLOWED_ORIGINS`. Use the
+   API hostname in `ALLOWED_HOSTS` and configure `CSRF_TRUSTED_ORIGINS` for
+   origins that submit CSRF-protected requests, such as the Django Admin origin.
 4. Load the hosted demo accounts and sample data from your laptop using the
    sequence below. The sample import replaces all historical rows and the
    selected creator's flights. Run it against the intended demo database.
+5. In a private browser window, open the deployed website, sign in with each
+   demo account, and check that the expected role page loads. Refresh a signed-in
+   page at its full URL to check the static site rewrite.
 
 ### Load hosted demo data from a laptop
 
@@ -512,11 +502,13 @@ Run recalculation each time the SQL import succeeds.
 
 ### Test accounts
 
-| Role | Username | Password |
+These accounts are provided for assignment evaluation on the hosted demo.
+
+| Role | Username | Test password |
 |---|---|---|
-| Traveler | `DEMO_TRAVELER_USERNAME` | {to be filled by the owner} |
-| Staff | `DEMO_STAFF_USERNAME` | {to be filled by the owner} |
-| Head | `DEMO_HEAD_USERNAME` | {to be filled by the owner} |
+| Traveler | `noeltravel` | `asoijcowe` |
+| Staff | `noelstaff` | `asncoaed` |
+| Head | `noelhead` | `asjcoijhas` |
 
 ## Environment Variables
 
